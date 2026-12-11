@@ -201,6 +201,12 @@ class GvasModel:
     def value(self, name):
         return self.decode(self.by_name[name])
 
+    def value_or(self, name, default=None):
+        # O jogo pode omitir campos do .sav conforme o progresso; nunca quebrar por isso
+        if name not in self.by_name:
+            return default
+        return self.decode(self.by_name[name])
+
     def dump_dict(self):
         out = {"class": self.cls, "file_size": len(self.data)}
         for p in self.props:
@@ -315,13 +321,16 @@ def selftest(base_path=GAMEDATA_PATH, verbose=True):
         assert mm.value(nm) == val, nm
         assert mm.value("PlayerLevel") == sentinel
     log("[selftest] ints OK (Coins/AlcoholMax/Bonus), PlayerLevel intacto")
-    # Bool toggle on/off
-    cur = GvasModel(data).value("bHasWonAgainstFam")
-    data = GvasModel(data).set_bool("bHasWonAgainstFam", not cur)
-    assert GvasModel(data).value("bHasWonAgainstFam") == (not cur)
-    data = GvasModel(data).set_bool("bHasWonAgainstFam", cur)
-    assert GvasModel(data).value("bHasWonAgainstFam") == cur
-    log("[selftest] bool OK (byte 0x10/0x00)")
+    # Bool toggle on/off (campo pode estar ausente em saves mais avancados)
+    if "bHasWonAgainstFam" in GvasModel(data).by_name:
+        cur = GvasModel(data).value("bHasWonAgainstFam")
+        data = GvasModel(data).set_bool("bHasWonAgainstFam", not cur)
+        assert GvasModel(data).value("bHasWonAgainstFam") == (not cur)
+        data = GvasModel(data).set_bool("bHasWonAgainstFam", cur)
+        assert GvasModel(data).value("bHasWonAgainstFam") == cur
+        log("[selftest] bool OK (byte 0x10/0x00)")
+    else:
+        log("[selftest] bool pulado (campo ausente neste save)")
     # Int array
     data = GvasModel(data).set_int_array("UnlockedDrinkIDs", DRINK_IDS_ALL)
     assert GvasModel(data).value("UnlockedDrinkIDs") == DRINK_IDS_ALL
@@ -723,7 +732,7 @@ def build_gui():
             except Exception: e.insert(0, "")
             fields[nm] = e
         row2 = tk.Frame(tab_save); row2.pack(fill="x", padx=10)
-        won_var = tk.BooleanVar(value=bool(model0.value("bHasWonAgainstFam")))
+        won_var = tk.BooleanVar(value=bool(model0.value_or("bHasWonAgainstFam", False)))
         tk.Checkbutton(row2, text="bHasWonAgainstFam (já venceu a Fam)", variable=won_var).pack(side="left")
         tk.Label(tab_save, text="Listas (separar por vírgula)", font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=10, pady=(8, 0))
 
@@ -751,11 +760,12 @@ def build_gui():
         tk.Label(_sum, textvariable=summary_var, anchor="w", wraplength=1000).pack(fill="x", padx=8, pady=6)
         def refresh_summary(m):
             try:
+                _souls = m.value_or('AcquiredSoulCounts', {}) or {}
                 summary_var.set(
-                    f"Coins {m.value('Coins')}  •  Level {m.value('PlayerLevel')}  •  XP {m.value('TotalXP')}  •  "
-                    f"Rodadas limpas: {m.value('ClearRoundIndex')}  •  Bebidas: {len(m.value('UnlockedDrinkIDs'))}/12  •  "
-                    f"Finais: {m.value('AchievedEndingIDs')}  •  Souls: {len(m.value('AcquiredSoulCounts').get('entries', {}))}  •  "
-                    f"Chaves: {', '.join(m.value('OwnedKeyItemIDs'))}")
+                    f"Coins {m.value_or('Coins', 0)}  •  Level {m.value_or('PlayerLevel', 0)}  •  XP {m.value_or('TotalXP', 0)}  •  "
+                    f"Rodadas limpas: {m.value_or('ClearRoundIndex', 0)}  •  Bebidas: {len(m.value_or('UnlockedDrinkIDs', []))}/12  •  "
+                    f"Finais: {m.value_or('AchievedEndingIDs', [])}  •  Souls: {len(_souls.get('entries', {}))}  •  "
+                    f"Chaves: {', '.join(m.value_or('OwnedKeyItemIDs', []))}")
             except Exception as ex:
                 summary_var.set(f"(resumo indisponível: {ex})")
         refresh_summary(model0)
@@ -778,12 +788,12 @@ def build_gui():
             for nm, e in fields.items():
                 try: e.insert(0, str(m.value(nm)))
                 except Exception: pass
-            won_var.set(bool(m.value("bHasWonAgainstFam")))
+            won_var.set(bool(m.value_or("bHasWonAgainstFam", False)))
             for e, k in [(e_endings, "AchievedEndingIDs"), (e_drinks, "UnlockedDrinkIDs")]:
-                e.delete(0, "end"); e.insert(0, ", ".join(str(x) for x in m.value(k)))
+                e.delete(0, "end"); e.insert(0, ", ".join(str(x) for x in m.value_or(k, [])))
             e_souls.delete(0, "end")
-            e_souls.insert(0, ", ".join(f"{k}={v}" for k, v in m.value("AcquiredSoulCounts")["entries"].items()))
-            e_keys.delete(0, "end"); e_keys.insert(0, ", ".join(m.value("OwnedKeyItemIDs")))
+            e_souls.insert(0, ", ".join(f"{k}={v}" for k, v in (m.value_or("AcquiredSoulCounts", {}) or {}).get("entries", {}).items()))
+            e_keys.delete(0, "end"); e_keys.insert(0, ", ".join(m.value_or("OwnedKeyItemIDs", [])))
             refresh_summary(m)
             log("Save recarregado.")
 
@@ -794,7 +804,9 @@ def build_gui():
                 for nm, e in fields.items():
                     v = e.get().strip()
                     if v != "": data = GvasModel(data).set_int(nm, int(v))
-                data = GvasModel(data).set_bool("bHasWonAgainstFam", won_var.get())
+                _cm = GvasModel(data)
+                if "bHasWonAgainstFam" in _cm.by_name:
+                    data = _cm.set_bool("bHasWonAgainstFam", won_var.get())
                 if e_endings.get().strip():
                     data = GvasModel(data).set_int_array("AchievedEndingIDs", parse_ints(e_endings.get()))
                 if e_drinks.get().strip():
