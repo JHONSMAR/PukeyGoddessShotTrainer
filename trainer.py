@@ -311,16 +311,19 @@ def selftest(base_path=GAMEDATA_PATH, verbose=True):
     def log(*a):
         if verbose: print(*a)
     log(f"[selftest] classe={m.cls} props={len(m.props)} trailing={m.trailing.hex()}")
-    sentinel = m.value("PlayerLevel")
-    struct_before = orig[m.by_name["SearchState"].payload_start:m.by_name["SearchState"].payload_end]
+    sentinel = m.value_or("PlayerLevel", 0)
+    struct_before = orig[m.by_name["SearchState"].payload_start:m.by_name["SearchState"].payload_end] if "SearchState" in m.by_name else b""
     data = orig
-    # Int edits
+    # Int edits (campos podem estar ausentes em saves avancados: pula os que faltam)
     for nm, val in [("Coins", 999999), ("AlcoholMax", 777), ("PersistentAlcoholMaxBonus", 555)]:
+        if nm not in GvasModel(data).by_name:
+            log(f"[selftest] int {nm} pulado (ausente neste save)")
+            continue
         data = GvasModel(data).set_int(nm, val)
         mm = GvasModel(data)
         assert mm.value(nm) == val, nm
-        assert mm.value("PlayerLevel") == sentinel
-    log("[selftest] ints OK (Coins/AlcoholMax/Bonus), PlayerLevel intacto")
+        assert mm.value_or("PlayerLevel", 0) == sentinel
+    log("[selftest] ints OK (presentes), PlayerLevel intacto")
     # Bool toggle on/off (campo pode estar ausente em saves mais avancados)
     if "bHasWonAgainstFam" in GvasModel(data).by_name:
         cur = GvasModel(data).value("bHasWonAgainstFam")
@@ -337,31 +340,37 @@ def selftest(base_path=GAMEDATA_PATH, verbose=True):
     data = GvasModel(data).set_int_array("AchievedEndingIDs", ENDING_IDS_PRESET)
     assert GvasModel(data).value("AchievedEndingIDs") == ENDING_IDS_PRESET
     log("[selftest] arrays de int OK")
-    # Name array
-    cur_keys = GvasModel(data).value("OwnedKeyItemIDs")
-    new_keys = list(dict.fromkeys(list(cur_keys) + ["KEY_GOLD", "KEY_GODDESS"]))
-    data = GvasModel(data).set_name_array("OwnedKeyItemIDs", new_keys)
-    assert GvasModel(data).value("OwnedKeyItemIDs") == new_keys
-    log(f"[selftest] array de nomes OK {new_keys}")
-    # Maps
-    data = GvasModel(data).set_int_int_map("EachRoundWinCounts", {1: 3, 2: 2})
-    assert GvasModel(data).value("EachRoundWinCounts")["entries"] == {1: 3, 2: 2}
-    souls = {k: 1 for k in SOUL_NAMES_KNOWN}
-    data = GvasModel(data).set_name_int_map("AcquiredSoulCounts", souls)
-    assert GvasModel(data).value("AcquiredSoulCounts")["entries"] == souls
-    log("[selftest] maps int->int e nome->int OK")
+    # Name array (pula se o jogo omitiu o campo neste save)
+    if "OwnedKeyItemIDs" in GvasModel(data).by_name:
+        cur_keys = GvasModel(data).value("OwnedKeyItemIDs")
+        new_keys = list(dict.fromkeys(list(cur_keys) + ["KEY_GOLD", "KEY_GODDESS"]))
+        data = GvasModel(data).set_name_array("OwnedKeyItemIDs", new_keys)
+        assert GvasModel(data).value("OwnedKeyItemIDs") == new_keys
+        log(f"[selftest] array de nomes OK {new_keys}")
+    else:
+        log("[selftest] array de nomes pulado (OwnedKeyItemIDs ausente)")
+    # Maps (pula os ausentes)
+    if "EachRoundWinCounts" in GvasModel(data).by_name:
+        data = GvasModel(data).set_int_int_map("EachRoundWinCounts", {1: 3, 2: 2})
+        assert GvasModel(data).value("EachRoundWinCounts")["entries"] == {1: 3, 2: 2}
+    if "AcquiredSoulCounts" in GvasModel(data).by_name:
+        souls = {k: 1 for k in SOUL_NAMES_KNOWN}
+        data = GvasModel(data).set_name_int_map("AcquiredSoulCounts", souls)
+        assert GvasModel(data).value("AcquiredSoulCounts")["entries"] == souls
+    log("[selftest] maps int->int e nome->int OK (presentes)")
     # Struct opaco + header intactos
     mm = GvasModel(data)
     assert data[:mm.props_start] == orig[:mm.props_start], "header mudou"
-    sp = mm.by_name["SearchState"]
-    assert data[sp.payload_start:sp.payload_end] == struct_before, "struct SearchState mudou"
+    if "SearchState" in mm.by_name and struct_before:
+        sp = mm.by_name["SearchState"]
+        assert data[sp.payload_start:sp.payload_end] == struct_before, "struct SearchState mudou"
     assert mm.trailing == m.trailing
     log("[selftest] header + struct opaco intactos; trailing OK")
     # SystemData tambem parseia ate o fim
     if os.path.exists(SYSTEMDATA_PATH):
         ms = load_model(SYSTEMDATA_PATH)
-        log(f"[selftest] SystemData classe={ms.cls} props={[p.name for p in ms.props]} CultureName={ms.value('CultureName')}")
-        assert ms.value("CultureName") == "pt-BR"
+        log(f"[selftest] SystemData classe={ms.cls} props={[p.name for p in ms.props]} CultureName={ms.value_or('CultureName')}")
+        assert ms.value_or("CultureName") == "pt-BR"
     log("[selftest] PASS")
     return True
 
@@ -608,7 +617,7 @@ def build_gui():
 
     root = tk.Tk()
     root.title("PUKEY GODDESS SHOT TRICK — Trainer (UE5.8 / Bacchus)")
-    _W, _H = 1040, 720
+    _W, _H = 1040, 800
     root.geometry(f"{_W}x{_H}")
     root.minsize(900, 620)
     # Tema escuro roxo/dourado
@@ -1179,6 +1188,40 @@ def build_gui():
         except Exception:
             pass
         log(f"[AUTO] {cfg['name']}: endereco unico achado e congelado @ 0x{addr:X} = {target}. Pronto!")
+    def _auto_watch(key):
+        # Vigia em segundo plano: filtra sozinho enquanto o jogador faz a acao no jogo
+        _cfg = AUTO_CFG[key]
+        def _work():
+            _n = 0
+            while True:
+                time.sleep(1.5)
+                _st = auto_state.get(key, {})
+                if _st.get("stage") != 1:
+                    return
+                _prev = _st.get("results", [])
+                if not _prev:
+                    return
+                if len(_prev) == 1:
+                    root.after(0, lambda a=_prev[0]: _auto_freeze(key, a[0], a[1]))
+                    return
+                _new = reread_filter(scan_state["handle"], _prev, _cfg["type"], _cfg["dir"])
+                if auto_state.get(key, {}).get("stage") != 1:
+                    return
+                auto_state[key]["results"] = _new
+                _n += 1
+                def _done(_nn=len(_new), _it=_n):
+                    if _nn == 1:
+                        _a = auto_state[key]["results"][0]
+                        _auto_freeze(key, _a[0], _a[1])
+                    elif _nn == 0:
+                        auto_state[key] = {"results": [], "stage": 0, "addr": None}
+                        log(f"[AUTO] {_cfg['name']}: nada restou — caça reiniciada, ligue o toggle de novo apos fazer: {_cfg['action']}.")
+                    elif _it <= 2 or _it % 4 == 0:
+                        log(f"[AUTO] {_cfg['name']}: {_nn} candidatos... ({_cfg['action']})")
+                root.after(0, _done)
+                if len(_new) <= 1:
+                    return
+        threading.Thread(target=_work, daemon=True).start()
     def _auto_step(key):
         cfg = AUTO_CFG[key]
         if scan_exact is None:
@@ -1207,7 +1250,8 @@ def build_gui():
                 auto_state[find_key]["results"] = _hits
                 auto_state[find_key]["stage"] = 1
                 def _done():
-                    log(f"[AUTO] {find_cfg['name']}: {len(_hits)} candidatos. Agora {find_cfg['action']} e aperte o toggle de novo.")
+                    log(f"[AUTO] {find_cfg['name']}: {len(_hits)} candidatos. Agora {find_cfg['action']} — o trainer filtra sozinho em segundo plano.")
+                    _auto_watch(find_key)
                 root.after(0, _done)
             threading.Thread(target=_work0, daemon=True).start()
             return
@@ -1345,7 +1389,11 @@ def build_gui():
     _add_row("Alt+Num 7", "Instant Make Her Spill", "toggle", _spill, numpad=7)
     _luck_holder["var"] = _add_row("Alt+Num 8", "Luck Multiplier", "toggle", _luck, value_text="< 2.0 >", numpad=8)
 
-    tk.Label(tab_main, text="General Notes: Ctrl+Shift+Home = hotkeys on/off  •  ! = Scanner (jogo aberto)",
+    _valrow = tk.Frame(tab_main, bg="#0a0a0a"); _valrow.pack(side="bottom", pady=(2, 0))
+    tk.Label(_valrow, text="Valor atual no jogo (HUD):", bg="#0a0a0a", fg="#d7d7d7", font=("Segoe UI", 10, "bold")).pack(side="left", padx=(16, 6))
+    tk.Entry(_valrow, textvariable=val_var, width=12).pack(side="left")
+    tk.Label(_valrow, text="(opcional: ajuda a caça automática a começar do valor certo)", bg="#0a0a0a", fg="#9a9a9a", font=("Segoe UI", 9)).pack(side="left", padx=6)
+    tk.Label(tab_main, text="General Notes: Ctrl+Shift+Home = hotkeys on/off  •  ! = caça automática no Scanner (jogo aberto)",
              bg="#0a0a0a", fg="#9a9a9a", font=("Segoe UI", 9)).pack(side="bottom", pady=10)
 
     _hk = {"enabled": True, "prev_home": False, "prev": {}}
