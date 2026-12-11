@@ -584,6 +584,28 @@ def build_gui():
     import tkinter as tk
     from tkinter import ttk, messagebox, filedialog
 
+    # Instancia unica: se ja houver um trainer aberto, traz ele pra frente e sai
+    try:
+        _hwnd0 = ctypes.windll.user32.FindWindowW(None, "PUKEY GODDESS SHOT TRICK — Trainer (UE5.8 / Bacchus)")
+        if _hwnd0:
+            ctypes.windll.user32.ShowWindow(_hwnd0, 9)
+            ctypes.windll.user32.SetForegroundWindow(_hwnd0)
+            return
+    except Exception:
+        pass
+    try:
+        _k32 = ctypes.WinDLL("kernel32", use_errno=True)
+        _mutex = _k32.CreateMutexW(None, False, "Local\\PukeyGoddessTrainerSingleInstance")
+        if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            _hwnd = ctypes.windll.user32.FindWindowW(None, "PUKEY GODDESS SHOT TRICK — Trainer (UE5.8 / Bacchus)")
+            if _hwnd:
+                ctypes.windll.user32.ShowWindow(_hwnd, 9)
+                ctypes.windll.user32.SetForegroundWindow(_hwnd)
+            return
+        globals()["_trainer_mutex"] = _mutex
+    except Exception:
+        pass
+
     root = tk.Tk()
     root.title("PUKEY GODDESS SHOT TRICK — Trainer (UE5.8 / Bacchus)")
     _W, _H = 1040, 720
@@ -634,6 +656,11 @@ def build_gui():
         pass
     root.lift()
     root.focus_force()
+    # Sempre por cima: so some se o usuario minimizar/Fechar nos botoes
+    try:
+        root.attributes("-topmost", True)
+    except Exception:
+        pass
 
     log_box = tk.Text(root, height=6, state="disabled", font=("Consolas", 9))
     def log(msg):
@@ -643,7 +670,7 @@ def build_gui():
 
     status = tk.StringVar(value="Carregando saves...")
     proc_id_var = tk.StringVar(value="—")
-    root.overrideredirect(True)
+    # Barra do Windows mantida de proposito: botao na taskbar (janela nao "some" mais)
 
     # Titulo customizado estilo FLiNG (arrastavel, minimizar/fechar laranja)
     _header = tk.Frame(root, bg="#000000", height=42); _header.pack(fill="x", side="top")
