@@ -1234,7 +1234,7 @@ def build_gui():
                 return
             _loops = 0
             while True:
-                time.sleep(2.0)
+                time.sleep(3.0)
                 if auto_state.get(key, {}).get("stage") != 1:
                     return
                 _loops += 1
@@ -1266,6 +1266,8 @@ def build_gui():
                         _active.append(_a)
                     if _loops >= 8 and _e["changes"] >= 6 and _ratio > 0.6:
                         del _cands[_a]
+                    if _loops >= 60 and _e["changes"] == 0 and _active:
+                        del _cands[_a]
                 if auto_state.get(key, {}).get("stage") != 1:
                     return
                 auto_state[key]["results"] = [(a, _cands[a]["last"]) for a in _active if a in _cands]
@@ -1273,7 +1275,7 @@ def build_gui():
                     _a = _active[0]
                     root.after(0, lambda a=_a, v=_cands[a]["last"]: _auto_freeze(key, a, v))
                     return
-                if _loops <= 2 or _loops % 3 == 0:
+                if _loops <= 2 or _loops % 10 == 0:
                     _n = len(_active)
                     root.after(0, lambda n=_n: log(f"[AUTO] {_cfg['name']}: {n} ativos (de {len(_cands)} monitorados)... ({_cfg['action']})"))
                 if _loops > 180:
@@ -1292,6 +1294,11 @@ def build_gui():
         st = auto_state.setdefault(key, {"results": [], "stage": 0, "addr": None})
         if st["stage"] == 2:
             log(f"[AUTO] {cfg['name']}: ja congelado @ 0x{st['addr']:X}. Desligue o toggle para remover."); return
+        # Uma caça por vez: várias vigias juntas pesam na CPU e travam a janela
+        for _k, _st in auto_state.items():
+            if _k != key and _st.get("stage") == 1:
+                log(f"[AUTO] {cfg['name']}: aguarde a caça de {AUTO_CFG[_k]['name']} terminar (desligue ela para trocar).")
+                return
         if st["stage"] == 0:
             val = cfg["default"]
             try:
@@ -1305,7 +1312,7 @@ def build_gui():
             log(f"[AUTO] {cfg['name']}: escaneando {cfg['type']}={val}... depois {cfg['action']} a vigia automatica filtra sozinha enquanto voce joga.")
             def _work0(find_key=key, find_val=val, find_cfg=cfg):
                 _regions = writable_regions(scan_state["handle"])
-                _hits, _capped = scan_exact(scan_state["handle"], _regions, find_cfg["type"], find_val, cap=60000)
+                _hits, _capped = scan_exact(scan_state["handle"], _regions, find_cfg["type"], find_val, cap=20000)
                 auto_state[find_key]["results"] = _hits
                 auto_state[find_key]["stage"] = 1
                 def _done():
