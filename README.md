@@ -79,3 +79,5 @@ converta o `library_header.jpg` (460×215) do cache da Steam (`appcache\libraryc
 
 Trainer gratuito feito pela comunidade, **sem afiliação** com a Alliance Arts, WHO YOU ou FLiNG.
 Use por sua conta e risco; backups automáticos são criados antes de qualquer edição de save.
+
+Maintainer: @JHONSMAR
