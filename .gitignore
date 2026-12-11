@@ -1,0 +1,14 @@
+__pycache__/
+build/
+dist/
+*.exe
+*.bak
+*.tmp
+cover.png
+test_*.py
+screen*.png
+ref_*.png
+trainer_ui.png
+gui_*.txt
+dummy_addr.txt
+assets_list.txt
