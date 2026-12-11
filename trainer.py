@@ -1222,6 +1222,65 @@ def build_gui():
                 if len(_new) <= 1:
                     return
         threading.Thread(target=_work, daemon=True).start()
+    def _auto_watch_auto(key):
+        # Vigia automatica: monitora candidatos; a variavel real muda so na acao do
+        # jogador (bebeu/usou) e fica parada entre acoes. Timers mudam toda hora e sao
+        # descartados pela frequencia de mudanca. Congela sozinho quando ficar unico.
+        _cfg = AUTO_CFG[key]
+        def _work():
+            _st0 = auto_state.get(key, {})
+            _cands = {a: {"orig": v, "last": v, "changes": 0} for a, v in _st0.get("results", [])}
+            if not _cands:
+                return
+            _loops = 0
+            while True:
+                time.sleep(2.0)
+                if auto_state.get(key, {}).get("stage") != 1:
+                    return
+                _loops += 1
+                _pages = {}
+                for _a in _cands:
+                    _pages.setdefault(_a // 4096, []).append(_a)
+                for _pg, _addrs in _pages.items():
+                    _raw = rpm(scan_state["handle"], _pg * 4096, 4096)
+                    if not _raw:
+                        continue
+                    for _a in _addrs:
+                        _o = _a % 4096
+                        if _o + 4 > len(_raw):
+                            continue
+                        _v = struct.unpack_from("<i" if _cfg["type"] == "int" else "<f", _raw, _o)[0]
+                        _e = _cands[_a]
+                        if _v != _e["last"]:
+                            _e["changes"] += 1; _e["last"] = _v
+                _active = []
+                for _a, _e in list(_cands.items()):
+                    if _cfg["dir"] == "increased":
+                        _cond = _e["last"] > _e["orig"]
+                    elif _cfg["dir"] == "decreased":
+                        _cond = _e["last"] < _e["orig"]
+                    else:
+                        _cond = _e["last"] != _e["orig"]
+                    _ratio = _e["changes"] / _loops if _loops else 0
+                    if _e["changes"] >= 1 and _cond and (_loops < 8 or _ratio <= 0.6):
+                        _active.append(_a)
+                    if _loops >= 8 and _e["changes"] >= 6 and _ratio > 0.6:
+                        del _cands[_a]
+                if auto_state.get(key, {}).get("stage") != 1:
+                    return
+                auto_state[key]["results"] = [(a, _cands[a]["last"]) for a in _active if a in _cands]
+                if len(_active) == 1:
+                    _a = _active[0]
+                    root.after(0, lambda a=_a, v=_cands[a]["last"]: _auto_freeze(key, a, v))
+                    return
+                if _loops <= 2 or _loops % 3 == 0:
+                    _n = len(_active)
+                    root.after(0, lambda n=_n: log(f"[AUTO] {_cfg['name']}: {n} ativos (de {len(_cands)} monitorados)... ({_cfg['action']})"))
+                if _loops > 180:
+                    auto_state[key] = {"results": [], "stage": 0, "addr": None}
+                    root.after(0, lambda: log(f"[AUTO] {_cfg['name']}: tempo esgotado sem endereco unico — desligue e ligue de novo com o valor do HUD no campo Valor."))
+                    return
+        threading.Thread(target=_work, daemon=True).start()
     def _auto_step(key):
         cfg = AUTO_CFG[key]
         if scan_exact is None:
@@ -1243,14 +1302,15 @@ def build_gui():
                     type_var.set(cfg["type"])
             except Exception:
                 pass
-            log(f"[AUTO] {cfg['name']}: escaneando {cfg['type']}={val}... depois {cfg['action']} e aperte 'Filtrar apos acao' aqui embaixo.")
+            log(f"[AUTO] {cfg['name']}: escaneando {cfg['type']}={val}... depois {cfg['action']} a vigia automatica filtra sozinha enquanto voce joga.")
             def _work0(find_key=key, find_val=val, find_cfg=cfg):
                 _regions = writable_regions(scan_state["handle"])
-                _hits, _capped = scan_exact(scan_state["handle"], _regions, find_cfg["type"], find_val)
+                _hits, _capped = scan_exact(scan_state["handle"], _regions, find_cfg["type"], find_val, cap=60000)
                 auto_state[find_key]["results"] = _hits
                 auto_state[find_key]["stage"] = 1
                 def _done():
-                    log(f"[AUTO] {find_cfg['name']}: {len(_hits)} candidatos. Agora {find_cfg['action']} e aperte 'Filtrar apos acao' aqui embaixo.")
+                    log(f"[AUTO] {find_cfg['name']}: {len(_hits)} candidatos. {find_cfg['action'].capitalize()} — a vigia filtra e congela sozinha.")
+                    _auto_watch_auto(find_key)
                 root.after(0, _done)
             threading.Thread(target=_work0, daemon=True).start()
             return
@@ -1268,7 +1328,7 @@ def build_gui():
                     auto_state[find_key] = {"results": [], "stage": 0, "addr": None}
                     log(f"[AUTO] {find_cfg['name']}: nada restou — recomecando do zero na proxima apertada.")
                 else:
-                    log(f"[AUTO] {find_cfg['name']}: restaram {len(_new)}. {find_cfg['action'].capitalize()} e aperte 'Filtrar apos acao' aqui embaixo de novo.")
+                    log(f"[AUTO] {find_cfg['name']}: restaram {len(_new)}. {find_cfg['action'].capitalize()} a vigia automatica filtra sozinha enquanto voce joga de novo.")
             root.after(0, _done)
         threading.Thread(target=_work1, daemon=True).start()
     def _auto_toggle(key):
