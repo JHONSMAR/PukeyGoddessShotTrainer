@@ -1243,15 +1243,14 @@ def build_gui():
                     type_var.set(cfg["type"])
             except Exception:
                 pass
-            log(f"[AUTO] {cfg['name']}: escaneando {cfg['type']}={val}... depois {cfg['action']} e aperte este toggle de novo.")
+            log(f"[AUTO] {cfg['name']}: escaneando {cfg['type']}={val}... depois {cfg['action']} e aperte 'Filtrar apos acao' aqui embaixo.")
             def _work0(find_key=key, find_val=val, find_cfg=cfg):
                 _regions = writable_regions(scan_state["handle"])
                 _hits, _capped = scan_exact(scan_state["handle"], _regions, find_cfg["type"], find_val)
                 auto_state[find_key]["results"] = _hits
                 auto_state[find_key]["stage"] = 1
                 def _done():
-                    log(f"[AUTO] {find_cfg['name']}: {len(_hits)} candidatos. Agora {find_cfg['action']} — o trainer filtra sozinho em segundo plano.")
-                    _auto_watch(find_key)
+                    log(f"[AUTO] {find_cfg['name']}: {len(_hits)} candidatos. Agora {find_cfg['action']} e aperte 'Filtrar apos acao' aqui embaixo.")
                 root.after(0, _done)
             threading.Thread(target=_work0, daemon=True).start()
             return
@@ -1269,7 +1268,7 @@ def build_gui():
                     auto_state[find_key] = {"results": [], "stage": 0, "addr": None}
                     log(f"[AUTO] {find_cfg['name']}: nada restou — recomecando do zero na proxima apertada.")
                 else:
-                    log(f"[AUTO] {find_cfg['name']}: restaram {len(_new)}. {find_cfg['action'].capitalize()} e aperte o toggle de novo.")
+                    log(f"[AUTO] {find_cfg['name']}: restaram {len(_new)}. {find_cfg['action'].capitalize()} e aperte 'Filtrar apos acao' aqui embaixo de novo.")
             root.after(0, _done)
         threading.Thread(target=_work1, daemon=True).start()
     def _auto_toggle(key):
@@ -1279,6 +1278,15 @@ def build_gui():
             else:
                 _auto_off(key)
         return _fn
+
+    def _auto_advance_all():
+        _any = False
+        for _k, _st in list(auto_state.items()):
+            if _st.get("stage") == 1:
+                _any = True
+                _auto_step(_k)
+        if not _any:
+            log("[AUTO] Nenhuma caca ativa: ligue um toggle primeiro, faca a acao no jogo e entao aperte Filtrar.")
 
     def _instant_round(on):
         if not on:
@@ -1393,6 +1401,8 @@ def build_gui():
     tk.Label(_valrow, text="Valor atual no jogo (HUD):", bg="#0a0a0a", fg="#d7d7d7", font=("Segoe UI", 10, "bold")).pack(side="left", padx=(16, 6))
     tk.Entry(_valrow, textvariable=val_var, width=12).pack(side="left")
     tk.Label(_valrow, text="(opcional: ajuda a caça automática a começar do valor certo)", bg="#0a0a0a", fg="#9a9a9a", font=("Segoe UI", 9)).pack(side="left", padx=6)
+    tk.Button(_valrow, text="Filtrar após ação no jogo", bg="#ff8c1a", fg="#000000", font=("Segoe UI", 10, "bold"),
+              activebackground="#ffa03d", command=_auto_advance_all).pack(side="left", padx=10)
     tk.Label(tab_main, text="General Notes: Ctrl+Shift+Home = hotkeys on/off  •  ! = caça automática no Scanner (jogo aberto)",
              bg="#0a0a0a", fg="#9a9a9a", font=("Segoe UI", 9)).pack(side="bottom", pady=10)
 
